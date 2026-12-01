@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trending Movies — ML Predictor</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="bg-glow"></div>
+    <div class="container">
+        <header class="hero">
+            <div class="badge">End-to-End ML Pipeline • FastAPI + Scikit-Learn</div>
+            <h1>Trending Movies Predictor</h1>
+            <p>Forecast movie popularity scores and classify whether a release will break into the top 25% Trending Hit tier (popularity &ge; {{ hit_threshold }}).</p>
+        </header>
+
+        <nav class="tabs" role="tablist">
+            <button class="tab-btn active" data-tab="predict-tab" type="button">Live Predictor</button>
+            <button class="tab-btn" data-tab="metrics-tab" type="button">Model Metrics &amp; Diagnostics</button>
+        </nav>
+
+        <main>
+            <!-- Prediction Tab -->
+            <section id="predict-tab" class="tab-panel active">
+                <div class="presets-bar">
+                    <span class="presets-label">Quick Presets:</span>
+                    <button type="button" class="preset-chip" data-preset="spiderman">Spider-Man: Brand New Day</button>
+                    <button type="button" class="preset-chip" data-preset="hailmary">Project Hail Mary</button>
+                    <button type="button" class="preset-chip" data-preset="hope">Hope (Korean)</button>
+                    <button type="button" class="preset-chip" data-preset="upcoming">Upcoming Indie Sci-Fi</button>
+                </div>
+
+                <div class="grid-2">
+                    <!-- Input Form -->
+                    <form id="predict-form" class="card form-card">
+                        <div class="card-head">
+                            <h2>Movie Metadata</h2>
+                            <span class="sub">Enter attributes to run both models</span>
+                        </div>
+
+                        <div class="field">
+                            <label for="title">Movie Title</label>
+                            <input id="title" name="title" type="text" required placeholder="e.g. Spider-Man: Brand New Day" value="Spider-Man: Brand New Day">
+                        </div>
+
+                        <div class="field">
+                            <div class="label-row">
+                                <label for="original_title">Original Title</label>
+                                <label class="inline-check">
+                                    <input type="checkbox" id="sync-title" checked> Same as title
+                                </label>
+                            </div>
+                            <input id="original_title" name="original_title" type="text" placeholder="Optional original language title" value="Spider-Man: Brand New Day">
+                        </div>
+
+                        <div class="row-2">
+                            <div class="field">
+                                <label for="release_date">Release Date</label>
+                                <input id="release_date" name="release_date" type="date" required value="2026-07-29">
+                            </div>
+                            <div class="field">
+                                <label for="original_language">Original Language</label>
+                                <select id="original_language" name="original_language">
+                                    {% for lang in languages %}
+                                    <option value="{{ lang.code }}" {% if lang.code == 'en' %}selected{% endif %}>{{ lang.label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row-2">
+                            <div class="field">
+                                <label for="vote_count">Vote Count</label>
+                                <input id="vote_count" name="vote_count" type="number" min="0" step="1" required value="5923">
+                            </div>
+                            <div class="field">
+                                <div class="label-row">
+                                    <label for="vote_average">Vote Average (0–10)</label>
+                                    <span id="vote-avg-val" class="mono-pill">8.47</span>
+                                </div>
+                                <input id="vote_average" name="vote_average" type="range" min="0" max="10" step="0.01" value="8.47">
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <label for="overview">Plot Overview</label>
+                            <textarea id="overview" name="overview" rows="4" placeholder="Enter movie synopsis...">Fighting crime full-time as Spider-Man in a world that doesn't remember him sparks a change in Peter Parker he may not have the power to control.</textarea>
+                        </div>
+
+                        <button type="submit" id="submit-btn" class="btn-primary">
+                            <span class="btn-text">Run Prediction</span>
+                        </button>
+                    </form>
+
+                    <!-- Results Panel -->
+                    <div class="card result-card" id="result-panel">
+                        <div class="card-head">
+                            <h2>Inference Results</h2>
+                            <span class="sub" id="result-movie-title">Ready for prediction</span>
+                        </div>
+
+                        <div id="result-placeholder" class="placeholder">
+                            <div class="placeholder-icon">&#127916;</div>
+                            <p>Submit the movie metadata or click a preset to forecast popularity and hit likelihood.</p>
+                        </div>
+
+                        <div id="result-content" class="result-content hidden">
+                            <div class="kpi-grid">
+                                <div class="kpi-box">
+                                    <span class="kpi-label">Predicted Popularity</span>
+                                    <span class="kpi-value" id="res-popularity">--</span>
+                                    <span class="kpi-foot" id="res-tier">--</span>
+                                </div>
+                                <div class="kpi-box">
+                                    <span class="kpi-label">Classification</span>
+                                    <span class="kpi-status" id="res-hit-badge">--</span>
+                                    <span class="kpi-foot">Threshold &ge; <span id="res-threshold">{{ hit_threshold }}</span></span>
+                                </div>
+                            </div>
+
+                            <div class="prob-section">
+                                <div class="label-row">
+                                    <span>Trending Hit Probability</span>
+                                    <strong id="res-prob-text" class="mono-pill">0%</strong>
+                                </div>
+                                <div class="progress-track">
+                                    <div class="progress-fill" id="res-prob-bar" style="width: 0%;"></div>
+                                </div>
+                            </div>
+
+                            <div class="meta-summary">
+                                <h3>Model Details</h3>
+                                <ul>
+                                    <li><span>Regressor:</span> <strong>{{ metrics.get('training_summary', {}).get('best_regression_model', 'Random Forest Regressor') }}</strong></li>
+                                    <li><span>Classifier:</span> <strong>{{ metrics.get('training_summary', {}).get('best_classification_model', 'Random Forest Classifier') }}</strong></li>
+                                    <li><span>Feature Count:</span> <strong>{{ metrics.get('training_summary', {}).get('n_features', 43) }} engineered features</strong></li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        <div id="result-error" class="error-banner hidden"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Metrics & Diagnostics Tab -->
+            <section id="metrics-tab" class="tab-panel">
+                {% set reg = metrics.get('test_metrics', {}).get('regression', {}) %}
+                {% set clf = metrics.get('test_metrics', {}).get('classification', {}) %}
+                {% set info = metrics.get('dataset_info', {}) %}
+
+                <div class="metrics-grid">
+                    <div class="card metric-card">
+                        <h3>Regression Test Metrics</h3>
+                        <p class="sub">{{ metrics.get('training_summary', {}).get('best_regression_model', 'Random Forest Regressor') }}</p>
+                        <div class="stat-list">
+                            <div><span>R&sup2; Score</span><strong>{{ reg.get('test_r2', 'N/A') }}</strong></div>
+                            <div><span>RMSE</span><strong>{{ reg.get('test_rmse', 'N/A') }}</strong></div>
+                            <div><span>MAE</span><strong>{{ reg.get('test_mae', 'N/A') }}</strong></div>
+                            <div><span>Median AE</span><strong>{{ reg.get('test_medae', 'N/A') }}</strong></div>
+                        </div>
+                    </div>
+
+                    <div class="card metric-card">
+                        <h3>Classification Test Metrics</h3>
+                        <p class="sub">{{ metrics.get('training_summary', {}).get('best_classification_model', 'Random Forest Classifier') }}</p>
+                        <div class="stat-list">
+                            <div><span>ROC-AUC</span><strong>{{ clf.get('test_roc_auc', 'N/A') }}</strong></div>
+                            <div><span>Accuracy</span><strong>{{ clf.get('test_accuracy', 'N/A') }}</strong></div>
+                            <div><span>F1 Score</span><strong>{{ clf.get('test_f1', 'N/A') }}</strong></div>
+                            <div><span>PR-AUC</span><strong>{{ clf.get('test_pr_auc', 'N/A') }}</strong></div>
+                        </div>
+                    </div>
+
+                    <div class="card metric-card">
+                        <h3>Dataset Split Summary</h3>
+                        <p class="sub">Stratified 80 / 20 Split</p>
+                        <div class="stat-list">
+                            <div><span>Train Samples</span><strong>{{ metrics.get('training_summary', {}).get('n_train_samples', 'N/A') }}</strong></div>
+                            <div><span>Test Samples</span><strong>{{ info.get('test_samples', 'N/A') }}</strong></div>
+                            <div><span>Engineered Features</span><strong>{{ info.get('feature_count', 'N/A') }}</strong></div>
+                            <div><span>Hit Ratio</span><strong>{{ "%.1f%%"|format((info.get('test_hit_ratio', 0) * 100)) if info.get('test_hit_ratio') else 'N/A' }}</strong></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="figures-grid">
+                    <div class="card figure-card">
+                        <h3>Actual vs Predicted Popularity</h3>
+                        <img src="/figures/actual_vs_predicted.png" alt="Actual vs Predicted Popularity">
+                    </div>
+                    <div class="card figure-card">
+                        <h3>ROC Curve</h3>
+                        <img src="/figures/roc_curve.png" alt="ROC Curve">
+                    </div>
+                    <div class="card figure-card">
+                        <h3>Confusion Matrix</h3>
+                        <img src="/figures/confusion_matrix.png" alt="Confusion Matrix">
+                    </div>
+                    <div class="card figure-card">
+                        <h3>Top 15 Influential Features</h3>
+                        <img src="/figures/feature_importance.png" alt="Feature Importance">
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
